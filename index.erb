@@ -1,0 +1,175 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8">
+  <title>Truemail Verifier</title>
+  <link rel="stylesheet" href="/style.css">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+</head>
+<body>
+
+  <div class="background-blobs">
+    <div class="blob blob-1"></div>
+    <div class="blob blob-2"></div>
+    <div class="blob blob-3"></div>
+  </div>
+
+  <div class="container">
+    <h1>Truemail Verifier</h1>
+    <p class="subtitle">Vérification d'email complète en 3 étapes</p>
+
+    <form id="verifyForm">
+      <div class="input-group">
+        <input type="email" id="emailInput" placeholder="exemple@domaine.com" required autocomplete="off">
+        <button type="submit" id="submitBtn">Vérifier</button>
+      </div>
+    </form>
+
+    <div class="results">
+      <!-- Step 1: Syntax -->
+      <div class="step-card" id="step-syntax">
+        <div class="step-info">
+          <div class="step-title">Syntaxe</div>
+          <div class="step-desc">Vérification du format (RFC 5322)</div>
+        </div>
+        <div class="step-status">
+          <span class="icon-placeholder"></span>
+        </div>
+      </div>
+
+      <!-- Step 2: Domain (MX) -->
+      <div class="step-card" id="step-domain">
+        <div class="step-info">
+          <div class="step-title">Domaine (MX)</div>
+          <div class="step-desc">Vérification DNS et serveurs mail</div>
+        </div>
+        <div class="step-status">
+          <span class="icon-placeholder"></span>
+        </div>
+      </div>
+
+      <!-- Step 3: SMTP -->
+      <div class="step-card" id="step-smtp">
+        <div class="step-info">
+          <div class="step-title">Existence SMTP</div>
+          <div class="step-desc">Ping SMTP et vérification de compte</div>
+        </div>
+        <div class="step-status">
+          <span class="icon-placeholder"></span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <svg style="display: none;">
+    <symbol id="icon-check" viewBox="0 0 24 24">
+      <path d="M9 16.17L4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z"/>
+    </symbol>
+    <symbol id="icon-cross" viewBox="0 0 24 24">
+      <path d="M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/>
+    </symbol>
+  </svg>
+
+  <script>
+    const form = document.getElementById('verifyForm');
+    const emailInput = document.getElementById('emailInput');
+    const submitBtn = document.getElementById('submitBtn');
+    
+    // Helper to set status
+    function setStatus(id, status) {
+      const card = document.getElementById(id);
+      const iconContainer = card.querySelector('.step-status');
+      
+      // Remove all classes first
+      card.classList.remove('pending', 'running', 'success', 'error', 'skipped');
+      card.classList.add(status);
+
+      // Icon
+      if (status === 'success') {
+        iconContainer.innerHTML = '<svg class="icon-check"><use href="#icon-check"/></svg>';
+      } else if (status === 'error') {
+        iconContainer.innerHTML = '<svg class="icon-cross"><use href="#icon-cross"/></svg>';
+      } else if (status === 'running') {
+        iconContainer.innerHTML = ''; // handled by CSS
+      } else {
+        iconContainer.innerHTML = '';
+      }
+    }
+
+    // Initialize
+    ['step-syntax', 'step-domain', 'step-smtp'].forEach(id => setStatus(id, 'pending'));
+
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const email = emailInput.value;
+      if (!email) return;
+
+      // Set UI to loading
+      submitBtn.disabled = true;
+      submitBtn.textContent = '...';
+      
+      // We assume sequential execution for the visual effect
+      setStatus('step-syntax', 'running');
+      setStatus('step-domain', 'pending');
+      setStatus('step-smtp', 'pending');
+
+      try {
+        const res = await fetch('/validate', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ email })
+        });
+        
+        const data = await res.json();
+        const results = data.result;
+
+        // Apply results
+        setStatus('step-syntax', results.syntax);
+        setStatus('step-domain', results.domain);
+        setStatus('step-smtp', results.smtp);
+        
+        if (data.errors && Object.keys(data.errors).length > 0) {
+           let userMessage = "Une erreur est survenue lors de la validation.";
+           let technicalDetails = "";
+
+           // Check for port blocked (ISP issue)
+           if (data.smtp_debug) {
+             const portBlocked = data.smtp_debug.some(debug => 
+               debug.response && debug.response.port_opened === false
+             );
+             if (portBlocked) {
+               userMessage = "⚠️ Port 25 bloqué par votre fournisseur d'accès Internet (FAI).\n\n" +
+                             "C'est une sécurité standard sur les réseaux domestiques (Box Internet) pour éviter le spam. " +
+                             "L'application ne peut pas contacter le serveur mail depuis cet ordinateur/réseau.\n\n" +
+                             "Pour que cela fonctionne, cette application doit être hébergée sur un serveur cloud (AWS, Heroku, DigitalOcean, etc.) où le port 25 est ouvert.";
+             }
+           }
+
+           // Check specifically for Truemail errors if not already handled
+           const errorKeys = Object.keys(data.errors);
+           if(data.errors.smtp === "smtp error") {
+              technicalDetails = "\n\nDétails techniques Truemail : " + JSON.stringify(data.smtp_debug, null, 2);
+           } else {
+              technicalDetails = "\n\nErreur brute : " + JSON.stringify(data.errors);
+           }
+
+           if (userMessage.includes("Port 25 bloqué")) {
+             alert(userMessage);
+             // console.log full details for dev
+             console.log("Full Debug:", data.smtp_debug);
+           } else {
+             alert(userMessage + technicalDetails);
+           }
+        }
+        
+      } catch (err) {
+        console.error(err);
+        alert("Une erreur inattendue est survenue (voir console).");
+      } finally {
+        submitBtn.disabled = false;
+        submitBtn.textContent = 'Vérifier';
+      }
+    });
+  </script>
+</body>
+</html>
